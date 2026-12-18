@@ -1,51 +1,36 @@
+// Dados do pedido lidos da API da loja (fonte confiável, ao contrário do webhook)
 class ProductService {
 	constructor(customerApiClient) {
 		this.customerApiClient = customerApiClient;
 	}
 
-	async getProductNameById(productId) {
-		try {
-			const product = await this.customerApiClient.getProductById(productId);
-			return product?.name || product?.product?.name || `Produto #${productId}`;
-		} catch (error) {
-			console.error(
-				`Error fetching product name for ID ${productId}:`,
-				error.message,
-			);
-			return `Produto #${productId}`;
-		}
-	}
-
-	async getProductName(orderId) {
-		try {
-			const products = await this.customerApiClient.getProducts(orderId);
-			return products.map((product) => product.name);
-		} catch (error) {
-			console.error('Error fetching product names:', error);
-			throw new Error('Failed to fetch product names');
-		}
-	}
-
-	// Retorna nomes dos produtos e o valor total do pedido em uma única chamada
 	async getOrderDetails(orderId) {
+		let data;
 		try {
-			const data = await this.customerApiClient.getOrder(orderId);
-			const products = data?.order?.products || [];
-
-			// O total do pedido (já com frete e descontos) vem em order.totals
-			const orderTotal = data?.order?.totals?.find(
-				(total) => total.code === 'ot_total',
-			);
-			const totalValue = orderTotal?.value ?? data?.totalValue ?? null;
-
-			return {
-				productNames: products.map((product) => product.name),
-				totalValue: typeof totalValue === 'number' ? totalValue : null,
-			};
-		} catch (error) {
-			console.error('Error fetching order details:', error);
+			data = await this.customerApiClient.getOrder(orderId);
+		} catch {
+			// O CustomerApiClient já registra a falha
 			throw new Error('Failed to fetch order details');
 		}
+
+		const order = data?.order;
+		if (!order) {
+			throw new Error('Order not found in store API');
+		}
+
+		// O total do pedido (já com frete e descontos) vem em order.totals
+		const orderTotal = order.totals?.find((total) => total.code === 'ot_total');
+		const totalValue = orderTotal?.value ?? data.totalValue ?? null;
+		const phones = order.customer?.phones || {};
+
+		return {
+			productNames: (order.products || []).map((product) => product.name),
+			totalValue: typeof totalValue === 'number' ? totalValue : null,
+			statusLabel: order.statusDescription || null,
+			customerName: order.customer?.name || '',
+			// O principal vem primeiro: é o preferido para o envio
+			phones: [phones.primary, phones.cellphone].filter(Boolean),
+		};
 	}
 }
 

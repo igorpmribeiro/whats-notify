@@ -1,16 +1,19 @@
 import axios from 'axios';
 import { createClient } from '@supabase/supabase-js';
+import { logError } from '../utils/safe-log.js';
+
+const REQUEST_TIMEOUT_MS = 15000;
 
 class CustomerApiClient {
-	constructor(baseUrl, apiKey, storeId) {
-		this.baseUrl = 'https://www.rufer.com.br/ws/v1/';
+	constructor(baseUrl, apiKey, storeId, supabaseConfig) {
+		this.baseUrl = baseUrl;
 		this.apiKey = apiKey;
 		this.storeId = storeId;
 
 		// Initialize Supabase client with service role key (bypasses RLS)
 		this.supabase = createClient(
-			process.env.SUPABASE_URL,
-			process.env.SUPABASE_SERVICE_ROLE_KEY,
+			supabaseConfig.url,
+			supabaseConfig.serviceRoleKey,
 		);
 	}
 
@@ -31,7 +34,7 @@ class CustomerApiClient {
 					return data.access_token;
 				}
 			} catch (error) {
-				console.error('Error accessing Supabase store:', error);
+				logError('Error accessing Supabase store:', error);
 			}
 		}
 
@@ -51,6 +54,7 @@ class CustomerApiClient {
 					'Content-Type': 'application/json',
 					Authorization: `Basic ${credentials}`,
 				},
+				timeout: REQUEST_TIMEOUT_MS,
 			};
 
 			const response = await axios(options);
@@ -99,10 +103,7 @@ class CustomerApiClient {
 				}
 			}
 
-			console.error(
-				'Error authenticating:',
-				error.response?.data || error.message,
-			);
+			logError('Error authenticating:', error);
 			throw error;
 		}
 	}
@@ -121,107 +122,51 @@ class CustomerApiClient {
 			);
 
 			if (error) {
-				console.error('Error upserting token in Supabase:', error);
+				logError('Error upserting token in Supabase:', error);
 			} else if (process.env.NODE_ENV !== 'production') {
 				console.log(`✅ Token saved for app wpp_app`);
 			}
 		} catch (error) {
-			console.error('Error saving token to Supabase store:', error);
+			logError('Error saving token to Supabase store:', error);
 		}
 	}
 
-	async getProductById(productId) {
-		try {
-			const token = await this.getAccessToken();
-			const options = {
-				method: 'GET',
-				url: `${this.baseUrl}product/${productId}`,
-				headers: {
-					'access-token': token,
-					'Content-Type': 'application/json',
-				},
-			};
-
-			const response = await axios(options);
-			return response.data;
-		} catch (error) {
-			if (error.response?.status === 403) {
-				const errorMessage = error.response?.data?.message || '';
-				if (errorMessage === 'Access token is missing or invalid.') {
-					if (process.env.NODE_ENV !== 'production') {
-						console.log('🔄 Token invalid or expired, refreshing...');
-					}
-					const newToken = await this.getAccessToken(true);
-					const retryOptions = {
-						method: 'GET',
-						url: `${this.baseUrl}product/${productId}`,
-						headers: {
-							'access-token': newToken,
-							'Content-Type': 'application/json',
-						},
-					};
-					const retryResponse = await axios(retryOptions);
-					return retryResponse.data;
-				}
-			}
-			console.error('Error fetching product by ID:', error);
-			throw error;
-		}
+	requestOrder(orderId, token) {
+		return axios({
+			method: 'GET',
+			url: `${this.baseUrl}order/${encodeURIComponent(orderId)}`,
+			headers: {
+				'access-token': token,
+				'Content-Type': 'application/json',
+			},
+			timeout: REQUEST_TIMEOUT_MS,
+		});
 	}
 
 	async getOrder(orderId) {
+		const token = await this.getAccessToken();
+
 		try {
-			const token = await this.getAccessToken();
-			const options = {
-				method: 'GET',
-				url: `${this.baseUrl}order/${orderId}`,
-				headers: {
-					'access-token': token,
-					'Content-Type': 'application/json',
-				},
-			};
-
-			const response = await axios(options);
-			return response.data;
+			return (await this.requestOrder(orderId, token)).data;
 		} catch (error) {
-			// Verificar se o erro é 403 (token inválida)
-			if (error.response?.status === 403) {
-				const errorMessage = error.response?.data?.message || '';
+			const tokenExpired =
+				error.response?.status === 403 &&
+				error.response?.data?.message === 'Access token is missing or invalid.';
 
-				// Token inválida ou expirada - tentar refresh
-				if (errorMessage === 'Access token is missing or invalid.') {
-					if (process.env.NODE_ENV !== 'production') {
-						console.log('🔄 Token invalid or expired, refreshing...');
-					}
-
-					try {
-						const newToken = await this.getAccessToken(true);
-						const retryOptions = {
-							method: 'GET',
-							url: `${this.baseUrl}order/${orderId}`,
-							headers: {
-								'access-token': newToken,
-								'Content-Type': 'application/json',
-							},
-						};
-
-						const retryResponse = await axios(retryOptions);
-						return retryResponse.data;
-					} catch (retryError) {
-						console.error('Error after token refresh:', retryError);
-						throw retryError;
-					}
-				}
+			if (!tokenExpired) {
+				logError('Error fetching order:', error);
+				throw error;
 			}
+		}
 
-			console.error('Error fetching order:', error);
+		// Token inválido ou expirado: renova e tenta uma única vez
+		const newToken = await this.getAccessToken(true);
+		try {
+			return (await this.requestOrder(orderId, newToken)).data;
+		} catch (error) {
+			logError('Error fetching order after token refresh:', error);
 			throw error;
 		}
-	}
-
-	async getProducts(orderId) {
-		const data = await this.getOrder(orderId);
-		return data.order.products;
 	}
 }
 

@@ -1,70 +1,45 @@
 import axios from 'axios';
-import dotenv from 'dotenv';
+import { logError } from '../utils/safe-log.js';
+
+const REQUEST_TIMEOUT_MS = 15000;
 
 class ChatProClient {
 	constructor(baseUrl, instanceId, apiKey) {
-		this.baseUrl = 'https://v5.chatpro.com.br/';
+		this.baseUrl = baseUrl;
 		this.instanceId = instanceId;
 		this.apiKey = apiKey;
 	}
 
-	async sendMessage(to, message) {
+	async request(method, path, data) {
 		try {
-			const options = {
-				method: 'POST',
-				url: `${this.baseUrl}${this.instanceId}/api/v1/send_message`,
+			const response = await axios({
+				method,
+				url: `${this.baseUrl}${this.instanceId}/api/v1/${path}`,
 				headers: {
 					accept: 'application/json',
 					Authorization: `${this.apiKey}`,
 					'Content-Type': 'application/json',
 				},
-				data: { number: to, message: message },
-			};
-			const response = await axios(options);
+				data,
+				timeout: REQUEST_TIMEOUT_MS,
+			});
 			return response.data;
 		} catch (error) {
-			console.error('Error sending message:', error);
+			logError(`ChatPro request failed (${path}):`, error);
 			throw error;
 		}
 	}
 
-	async getStatus() {
-		try {
-			const options = {
-				method: 'GET',
-				url: `${this.baseUrl}${this.instanceId}/api/v1/status`,
-				headers: {
-					accept: 'application/json',
-					Authorization: `${this.apiKey}`,
-					'Content-Type': 'application/json',
-				},
-			};
-			const response = await axios(options);
-			return response.data;
-		} catch (error) {
-			console.error('Error fetching message status:', error);
-			throw error;
-		}
+	sendMessage(to, message) {
+		return this.request('POST', 'send_message', { number: to, message });
 	}
 
-	async qrCodeGenerate() {
-		try {
-			const options = {
-				method: 'GET',
-				url: `${this.baseUrl}${this.instanceId}/api/v1/generate_qrcode`,
-				headers: {
-					accept: 'application/json',
-					Authorization: `${this.apiKey}`,
-					'Content-Type': 'application/json',
-				},
-			};
+	getStatus() {
+		return this.request('GET', 'status');
+	}
 
-			const response = await axios(options);
-			return response.data;
-		} catch (error) {
-			console.error('Error generating QR code:', error);
-			throw error;
-		}
+	qrCodeGenerate() {
+		return this.request('GET', 'generate_qrcode');
 	}
 }
 

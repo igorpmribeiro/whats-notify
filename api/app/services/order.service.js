@@ -1,3 +1,14 @@
+const onlyDigits = (value) => String(value ?? '').replace(/\D/g, '');
+
+// DDD + número brasileiro (8 ou 9 dígitos), com o 55 na frente
+const toFullPhone = (phone) => {
+	const ddd = onlyDigits(phone?.ddd).replace(/^0/, '');
+	const number = onlyDigits(phone?.number);
+	return /^\d{2}$/.test(ddd) && /^\d{8,9}$/.test(number)
+		? `55${ddd}${number}`
+		: null;
+};
+
 class OrderService {
 	constructor(notificationService, ProductService) {
 		this.notificationService = notificationService;
@@ -51,15 +62,15 @@ class OrderService {
 				throw new Error('Invalid phone data: missing ddd or number');
 			}
 
-			const fullPhoneNumber = `55${phoneData.ddd}${phoneData.number}`;
-			
+			const webhookPhone = toFullPhone(phoneData);
+
 			// Verificar se este pedido/status já foi processado recentemente
 			const processKey = this.generateProcessKey(
 				orderId,
 				status.label,
-				fullPhoneNumber,
+				webhookPhone,
 			);
-			
+
 			if (this.isRecentlyProcessed(processKey)) {
 				if (process.env.NODE_ENV !== 'production') {
 					console.log(
@@ -87,16 +98,29 @@ class OrderService {
 			}
 
 			// Get product names and order total
-			const { productNames, totalValue } =
+			const { productNames, totalValue, statusLabel, customerName, phones } =
 				await this.productService.getOrderDetails(orderId);
+
+			// Destinatário e nome vêm do pedido na loja, nunca do webhook: um webhook
+			// forjado não pode escolher para quem a mensagem vai
+			const orderPhones = phones.map(toFullPhone).filter(Boolean);
+			const fullPhoneNumber = orderPhones.includes(webhookPhone)
+				? webhookPhone
+				: orderPhones[0];
+
+			if (!fullPhoneNumber) {
+				console.warn(`⚠️ Order ${orderId}: no valid phone in store API`);
+				return { success: true, skipped: true, reason: 'no_valid_phone' };
+			}
 
 			// Create personalized message based on status label
 			const message = this.createStatusMessage(
 				orderId,
 				status.label,
-				customer.name,
+				customerName,
 				productNames,
 				totalValue,
+				statusLabel,
 			);
 
 			// Notify the customer about the order status update
@@ -166,6 +190,7 @@ class OrderService {
 		customerName,
 		productName,
 		totalValue,
+		storeStatusLabel = null,
 	) {
 		const greeting = customerName ? `Olá ${customerName}! ` : 'Olá! ';
 		const formattedProducts = this.formatProductNames(productName);
@@ -223,14 +248,16 @@ Envie o comprovante do PIX nesse WhatsApp.
 ⚠️ *ATENÇÃO: Produtos reservados e não retirados nos impedem de atender outros lojistas.*`,
 		};
 
-		return (
-			statusMessages[statusLabel] ||
-			`📋 ${greeting}Seu pedido foi atualizado!
+		if (Object.hasOwn(statusMessages, statusLabel)) {
+			return statusMessages[statusLabel];
+		}
+
+		// Sem modelo próprio: o texto do status vem da loja, não do webhook
+		return `📋 ${greeting}Seu pedido foi atualizado!
 
 🔢 *Pedido:* #${orderId}
 📦 *Produto(s):* ${formattedProducts}
-🔄 *Novo status:* ${statusLabel}`
-		);
+🔄 *Novo status:* ${storeStatusLabel || 'Atualizado'}`;
 	}
 
 	// Método para obter estatísticas do cache (útil para monitoramento)
