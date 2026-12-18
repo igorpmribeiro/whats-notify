@@ -1,16 +1,25 @@
 import { Router } from 'express';
+import { requireAdmin } from './middleware/auth.js';
 
-const createChatProRouter = (chatProClient) => {
+// O valor vai para dentro de um atributo HTML: só aceita imagem em data URI
+// base64 ou URL https, sem caracteres que fechem o atributo
+const isSafeQrSource = (qr) =>
+	typeof qr === 'string' &&
+	(/^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(qr) ||
+		/^https:\/\/[^\s"'<>]+$/.test(qr));
+
+const createChatProRouter = (chatProClient, security) => {
 	const chatProRouter = Router();
+
+	// O QR code pareia o WhatsApp da loja: nada aqui pode ser público
+	chatProRouter.use(requireAdmin(security.adminToken));
 
 	chatProRouter.get('/status', async (req, res) => {
 		try {
 			const status = await chatProClient.getStatus();
 			res.json(status);
 		} catch (error) {
-			res
-				.status(500)
-				.json({ error: 'Failed to get status', details: error.message });
+			res.status(500).json({ error: 'Failed to get status' });
 		}
 	});
 
@@ -20,9 +29,7 @@ const createChatProRouter = (chatProClient) => {
 			const qrCode = await chatProClient.qrCodeGenerate();
 			res.json(qrCode);
 		} catch (error) {
-			res
-				.status(500)
-				.json({ error: 'Failed to generate QR code', details: error.message });
+			res.status(500).json({ error: 'Failed to generate QR code' });
 		}
 	});
 
@@ -31,7 +38,7 @@ const createChatProRouter = (chatProClient) => {
 		try {
 			const qrCodeData = await chatProClient.qrCodeGenerate();
 
-			if (!qrCodeData.qr) {
+			if (!isSafeQrSource(qrCodeData?.qr)) {
 				return res.status(400).json({ error: 'QR code not available' });
 			}
 
@@ -201,7 +208,6 @@ const createChatProRouter = (chatProClient) => {
 		} catch (error) {
 			res.status(500).json({
 				error: 'Failed to generate QR code display',
-				details: error.message,
 			});
 		}
 	});

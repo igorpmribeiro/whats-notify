@@ -18,7 +18,7 @@ class AppSetup {
 		this.webhookController = null;
 	}
 
-	async initialize() {
+	initialize() {
 		try {
 			// Verificar se as configurações necessárias estão presentes
 			this.validateConfig();
@@ -35,6 +35,7 @@ class AppSetup {
 				config.customerApi.baseUrl,
 				config.customerApi.apiKey,
 				config.customerApi.storeId,
+				config.supabase,
 			);
 
 			// Criar o provider do ChatPro WhatsApp
@@ -94,6 +95,17 @@ class AppSetup {
 		if (customerApiMissing.length > 0) {
 			throw new Error(
 				`Missing Customer API configuration: ${customerApiMissing.join(', ')}`,
+			);
+		}
+
+		// Validar configuração do Supabase (armazena o token da API da loja)
+		const supabaseMissing = ['url', 'serviceRoleKey'].filter(
+			(key) => !config.supabase[key],
+		);
+
+		if (supabaseMissing.length > 0) {
+			throw new Error(
+				`Missing Supabase configuration: ${supabaseMissing.join(', ')}`,
 			);
 		}
 	}

@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 class INotificationService {
 	sendWhatsAppNotification(phoneNumber, message) {
 		throw new Error('Method not implemented');
@@ -13,13 +15,12 @@ class WhatsNotificationService extends INotificationService {
 		this.messageTimeout = 300000; // 300 segundos
 	}
 
-	// Gerar hash da mensagem para evitar duplicatas
+	// Hash do conteúdo inteiro: usar só o início da mensagem descartava avisos de
+	// pedidos diferentes do mesmo cliente
 	generateMessageHash(phoneNumber, message) {
-		const content = `${phoneNumber}:${message}`;
-		// Criar hash mais robusto incluindo comprimento total e primeiras palavras
-		const normalizedMessage = message.toLowerCase().replace(/\s+/g, ' ').trim();
-		const messageStart = normalizedMessage.slice(0, 100);
-		return `${phoneNumber}_${content.length}_${messageStart.replace(/[^a-z0-9]/g, '')}`;
+		return createHash('sha256')
+			.update(`${phoneNumber}:${message}`)
+			.digest('hex');
 	}
 
 	// Verificar se a mensagem já foi enviada recentemente
@@ -50,6 +51,7 @@ class WhatsNotificationService extends INotificationService {
 	}
 
 	async sendWhatsAppNotification(phoneNumber, message) {
+		let reservedHash = null;
 		try {
 			// Validar dados de entrada
 			if (!phoneNumber || !message) {
@@ -80,14 +82,16 @@ class WhatsNotificationService extends INotificationService {
 				this.cleanOldMessages();
 			}
 
+			// Reserva antes do envio: o webhook chega repetido em 1-2s, com o
+			// primeiro envio ainda em andamento
+			this.sentMessages.set(messageHash, Date.now());
+			reservedHash = messageHash;
+
 			// Enviar a mensagem
 			const result = await this.whatsAppClient.sendMessage(
 				normalizedPhone,
 				message,
 			);
-
-			// Marcar mensagem como enviada
-			this.sentMessages.set(messageHash, Date.now());
 
 			// Log otimizado apenas em desenvolvimento
 			if (process.env.NODE_ENV !== 'production') {
@@ -98,7 +102,9 @@ class WhatsNotificationService extends INotificationService {
 
 			return { success: true, skipped: false, result };
 		} catch (error) {
-			console.error('Error sending WhatsApp notification:', error);
+			// Falhou: libera a reserva para permitir nova tentativa
+			if (reservedHash) this.sentMessages.delete(reservedHash);
+			console.error('Error sending WhatsApp notification:', error.message);
 			throw new Error('Failed to send WhatsApp notification');
 		}
 	}

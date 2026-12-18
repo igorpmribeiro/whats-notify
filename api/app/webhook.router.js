@@ -1,10 +1,14 @@
 import express from 'express';
+import { requireAdmin, requireWebhookSecret } from './middleware/auth.js';
 
-const createWebhookRouter = (webhookController) => {
+const createWebhookRouter = (webhookController, security) => {
 	const router = express.Router();
 
-	router.post('/order-update', (req, res) =>
-		webhookController.handleOrderStatusUpdate(req, res),
+	router.post(
+		'/order-update',
+		requireWebhookSecret(security.webhookSecret),
+		express.urlencoded({ extended: true }),
+		(req, res) => webhookController.handleOrderStatusUpdate(req, res),
 	);
 
 	// Rota para testar a conexão
@@ -16,11 +20,12 @@ const createWebhookRouter = (webhookController) => {
 	});
 
 	// Rota para verificar estatísticas dos caches (prevenção de duplicatas)
-	router.get('/cache-stats', (req, res) => {
+	router.get('/cache-stats', requireAdmin(security.adminToken), (req, res) => {
 		try {
 			const orderStats = webhookController.orderService.getCacheStats();
-			const notificationStats = webhookController.orderService.notificationService.getCacheStats();
-			
+			const notificationStats =
+				webhookController.orderService.notificationService.getCacheStats();
+
 			res.status(200).json({
 				message: 'Cache statistics',
 				timestamp: new Date().toISOString(),
@@ -30,7 +35,6 @@ const createWebhookRouter = (webhookController) => {
 		} catch (error) {
 			res.status(500).json({
 				error: 'Failed to retrieve cache statistics',
-				message: error.message,
 			});
 		}
 	});

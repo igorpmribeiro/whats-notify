@@ -12,18 +12,14 @@ class ChatProWhatsAppProvider extends IWhatsAppProvider {
 		this.chatProClient = chatProClient;
 	}
 
+	// O ChatProClient já registra a falha (sem dados sensíveis)
 	async sendMessage(to, message) {
 		try {
-			const response = await this.chatProClient.sendMessage(to, message);
-			return response;
-		} catch (error) {
-			console.error('Error sending WhatsApp message:', error);
+			return await this.chatProClient.sendMessage(to, message);
+		} catch {
 			throw new Error('Failed to send WhatsApp message');
 		}
 	}
 }
 
-export {
-	IWhatsAppProvider,
-	ChatProWhatsAppProvider,
-};
+export { IWhatsAppProvider, ChatProWhatsAppProvider };
